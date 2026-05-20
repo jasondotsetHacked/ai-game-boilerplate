@@ -4,6 +4,7 @@ import "./style.css";
 type UpgradeKey = "speed" | "cargo" | "magnet" | "refinery";
 type NodeKind = "main" | "energy" | "metal" | "refinery" | "crafting";
 type EquipmentSlot = "core" | "pads" | "weapon";
+type EnemyRole = "melee" | "ranged" | "logi";
 
 type Profile = {
   credits: number;
@@ -35,6 +36,9 @@ type Hazard = {
 
 type Enemy = {
   mesh: THREE.Group;
+  role: EnemyRole;
+  label: HTMLDivElement;
+  targetRing: THREE.Mesh;
   hp: number;
   maxHp: number;
   speed: number;
@@ -61,6 +65,7 @@ type NetworkNode = {
   kind: NodeKind;
   label: string;
   mesh: THREE.Group;
+  labelElement: HTMLDivElement;
   radius: number;
   connected: boolean;
 };
@@ -71,9 +76,10 @@ type Cable = {
   mesh: THREE.Mesh;
 };
 
-const GAME_VERSION = "network-builder-v5";
+const GAME_VERSION = "network-builder-v9-hud-guide";
 const RUN_LENGTH_SECONDS = 15 * 60;
-const ARENA_HALF_SIZE = 180;
+const ARENA_HALF_SIZE = 260;
+const SAFE_ZONE_RADIUS = 82;
 const ORB_COUNT = 150;
 const HAZARD_COUNT = 10;
 const ENEMY_COUNT = 12;
@@ -139,6 +145,7 @@ if (!canvas) {
 
 const hud = {
   time: mustElement("#time"),
+  worldLabels: mustElement("#worldLabels"),
   cargo: mustElement("#cargo"),
   health: mustElement("#health"),
   parts: mustElement("#parts"),
@@ -149,25 +156,17 @@ const hud = {
   kills: mustElement("#kills"),
   machineStatus: mustElement("#machineStatus"),
   targetStatus: mustElement("#targetStatus"),
-  abilityStatus: mustElement("#abilityStatus"),
+  objectiveText: mustElement("#objectiveText"),
   credits: mustElement("#credits"),
   craftParts: mustElement("#craftParts"),
-  totalRuns: mustElement("#totalRuns"),
-  bestRun: mustElement("#bestRun"),
-  lifetimeScrap: mustElement("#lifetimeScrap"),
   buildVersion: mustElement("#buildVersion"),
   message: mustElement("#message"),
   summary: mustElement("#summary"),
   summaryTitle: mustElement("#summaryTitle"),
   summaryText: mustElement("#summaryText"),
   restart: mustElement<HTMLButtonElement>("#restart"),
-  upgradeSpeed: mustElement<HTMLButtonElement>("#upgradeSpeed"),
-  upgradeCargo: mustElement<HTMLButtonElement>("#upgradeCargo"),
-  upgradeMagnet: mustElement<HTMLButtonElement>("#upgradeMagnet"),
-  upgradeRefinery: mustElement<HTMLButtonElement>("#upgradeRefinery"),
   connectCable: mustElement<HTMLButtonElement>("#connectCable"),
   craftPart: mustElement<HTMLButtonElement>("#craftPart"),
-  extract: mustElement<HTMLButtonElement>("#extract"),
   openMenu: mustElement<HTMLButtonElement>("#openMenu"),
   minimap: mustElement<HTMLCanvasElement>("#minimap"),
   baseMenu: mustElement("#baseMenu"),
@@ -178,13 +177,18 @@ const hud = {
   menuMetal: mustElement("#menuMetal"),
   menuParts: mustElement("#menuParts"),
   menuEquipment: mustElement("#menuEquipment"),
-};
-
-const upgradeButtons: Record<UpgradeKey, HTMLButtonElement> = {
-  speed: hud.upgradeSpeed,
-  cargo: hud.upgradeCargo,
-  magnet: hud.upgradeMagnet,
-  refinery: hud.upgradeRefinery,
+  tutorial: mustElement("#tutorial"),
+  tutorialText: mustElement("#tutorialText"),
+  nextTutorial: mustElement<HTMLButtonElement>("#nextTutorial"),
+  skipTutorial: mustElement<HTMLButtonElement>("#skipTutorial"),
+  closeTutorialCard: mustElement<HTMLButtonElement>("#closeTutorialCard"),
+  guideArrow: mustElement("#guideArrow"),
+  actionBasic: mustElement<HTMLButtonElement>("#actionBasic"),
+  actionOne: mustElement<HTMLButtonElement>("#actionOne"),
+  actionTwo: mustElement<HTMLButtonElement>("#actionTwo"),
+  actionThree: mustElement<HTMLButtonElement>("#actionThree"),
+  actionFour: mustElement<HTMLButtonElement>("#actionFour"),
+  actionFive: mustElement<HTMLButtonElement>("#actionFive"),
 };
 
 const renderer = new THREE.WebGLRenderer({
@@ -200,7 +204,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x03050b);
 scene.fog = new THREE.FogExp2(0x050812, 0.012);
 
-const camera = new THREE.PerspectiveCamera(58, 1, 0.1, 260);
+const camera = new THREE.PerspectiveCamera(58, 1, 0.1, 420);
 const clock = new THREE.Clock();
 const keys = new Set<string>();
 const profile = loadProfile();
@@ -223,6 +227,10 @@ let lastUpgradeRenderKey = "";
 let minimapUpdateCooldown = 0;
 let selectedEnemyIndex = -1;
 let menuOpen = true;
+let tutorialVisible = true;
+let tutorialStep = 0;
+let guideMuted = false;
+let objectiveText = "Launch from the base menu, then wire the safe center network.";
 
 const cableDrag: {
   from: NetworkNode | null;
@@ -260,10 +268,10 @@ const fabricator = createMachine("fabricator", 0xa855ff);
 const craftingStation = createMachine("crafting", 0x30a6ff);
 const extractor = createExtractor();
 
-refinery.position.set(-10, 0.2, -18);
-fabricator.position.set(12, 0.2, -18);
-craftingStation.position.set(0, 0.2, -5);
-extractor.position.set(0, 0.1, 20);
+refinery.position.set(-38, 0.2, -48);
+fabricator.position.set(0, 0.2, -62);
+craftingStation.position.set(38, 0.2, -48);
+extractor.position.set(0, 0.1, 54);
 
 scene.add(player.mesh);
 scene.add(refinery);
@@ -286,6 +294,7 @@ spawnHazards();
 spawnEnemies();
 wireUi();
 installDebugHooks();
+updateTutorial();
 resize();
 updateHud();
 renderer.setAnimationLoop(tick);
@@ -311,6 +320,9 @@ window.addEventListener("keydown", (event) => {
   if (event.code === "KeyM") {
     setMenuOpen(!menuOpen);
   }
+  if (event.code === "Escape" && tutorialVisible) {
+    setTutorialVisible(false);
+  }
   if (event.code === "KeyR" && !player.active) {
     startRun();
   }
@@ -335,6 +347,7 @@ function tick() {
 
   updateCamera(dt);
   animateWorld(dt);
+  updateWorldLabels();
   renderer.render(scene, camera);
 }
 
@@ -562,8 +575,18 @@ function updateEnemies(dt: number) {
     enemy.specialCooldown = Math.max(0, enemy.specialCooldown - dt);
     const toPlayer = tempVector.copy(player.mesh.position).sub(enemy.mesh.position);
     const distance = toPlayer.length();
+    const selected = getSelectedEnemy() === enemy;
+    enemy.targetRing.visible = selected;
 
-    if (distance < 42) {
+    if (enemy.role === "logi") {
+      updateLogiEnemy(enemy, dt);
+      continue;
+    }
+
+    const engageRange = enemy.role === "ranged" ? 64 : 46;
+    const desiredRange = enemy.role === "ranged" ? 28 : 2.8;
+
+    if (distance < engageRange && distance > desiredRange) {
       toPlayer.normalize();
       enemy.mesh.position.addScaledVector(toPlayer, enemy.speed * dt);
       enemy.mesh.lookAt(player.mesh.position.x, enemy.mesh.position.y, player.mesh.position.z);
@@ -571,19 +594,46 @@ function updateEnemies(dt: number) {
       enemy.mesh.rotation.y += dt * 0.55;
     }
 
-    if (distance < 3.2) {
-      damagePlayer(12 * dt);
+    if (enemy.role === "melee" && distance < 3.5) {
+      damagePlayer(18 * dt);
     }
 
-    if (distance < 24 && enemy.attackCooldown <= 0) {
-      fireEnemyProjectile(enemy, 0x9d34ff, 16, 8);
-      enemy.attackCooldown = 1.5 + Math.random() * 0.7;
+    if (enemy.role === "ranged" && distance < 58 && enemy.attackCooldown <= 0) {
+      fireEnemyProjectile(enemy, 0xff2d6f, 18, 10);
+      enemy.attackCooldown = 1.35 + Math.random() * 0.55;
     }
+  }
+}
 
-    if (distance < 30 && enemy.specialCooldown <= 0) {
-      fireEnemyProjectile(enemy, 0xff2d6f, 10, 18);
-      enemy.specialCooldown = 6.5 + Math.random() * 2;
+function updateLogiEnemy(enemy: Enemy, dt: number) {
+  const wounded = enemies.find(
+    (candidate) =>
+      candidate.alive &&
+      candidate !== enemy &&
+      candidate.hp < candidate.maxHp &&
+      candidate.mesh.position.distanceTo(enemy.mesh.position) < 38,
+  );
+
+  if (wounded) {
+    const toWounded = tempVector.copy(wounded.mesh.position).sub(enemy.mesh.position);
+    const distance = toWounded.length();
+    if (distance > 10) {
+      enemy.mesh.position.addScaledVector(toWounded.normalize(), enemy.speed * dt);
+    } else if (enemy.specialCooldown <= 0) {
+      wounded.hp = Math.min(wounded.maxHp, wounded.hp + 18);
+      enemy.specialCooldown = 3.8;
+      pulseMachine(enemy.mesh);
     }
+    enemy.mesh.lookAt(wounded.mesh.position.x, enemy.mesh.position.y, wounded.mesh.position.z);
+    return;
+  }
+
+  const away = tempVector.copy(enemy.mesh.position).sub(player.mesh.position);
+  const distance = away.length();
+  if (distance < 34) {
+    enemy.mesh.position.addScaledVector(away.normalize(), enemy.speed * dt);
+  } else {
+    enemy.mesh.rotation.y += dt * 0.35;
   }
 }
 
@@ -747,8 +797,38 @@ function findNearestEnemy(range: number) {
   return nearest;
 }
 
+function getTargetCandidates() {
+  const forward = getForwardVector(player.heading);
+  const coneCos = Math.cos(THREE.MathUtils.degToRad(70));
+  const inCone = enemies
+    .filter((enemy) => enemy.alive)
+    .map((enemy) => {
+      const offset = tempVector.copy(enemy.mesh.position).sub(player.mesh.position).setY(0);
+      const distance = offset.length();
+      const dot = distance > 0 ? offset.normalize().dot(forward) : 1;
+      return { enemy, distance, dot };
+    })
+    .filter((entry) => entry.distance < 110 && entry.dot >= coneCos)
+    .sort((a, b) => a.distance - b.distance)
+    .map((entry) => entry.enemy);
+
+  if (inCone.length > 0) {
+    return inCone;
+  }
+
+  return enemies
+    .filter((enemy) => enemy.alive)
+    .map((enemy) => ({
+      enemy,
+      distance: enemy.mesh.position.distanceTo(player.mesh.position),
+    }))
+    .filter((entry) => entry.distance < 130)
+    .sort((a, b) => a.distance - b.distance)
+    .map((entry) => entry.enemy);
+}
+
 function getSelectedEnemy() {
-  const alive = enemies.filter((enemy) => enemy.alive);
+  const alive = getTargetCandidates();
   if (alive.length === 0) {
     selectedEnemyIndex = -1;
     return undefined;
@@ -761,7 +841,7 @@ function getSelectedEnemy() {
 }
 
 function cycleTarget(direction: 1 | -1) {
-  const alive = enemies.filter((enemy) => enemy.alive);
+  const alive = getTargetCandidates();
   if (alive.length === 0) {
     selectedEnemyIndex = -1;
     showMessage("No hostile target", "Explore outward to find enemies.");
@@ -813,7 +893,8 @@ function handleCableInteraction(node: NetworkNode) {
     cableDrag.from = node;
     cableDrag.preview = createCableMesh(node.mesh.position, player.mesh.position, 0x31ffbc, true);
     scene.add(cableDrag.preview);
-    showMessage("Cable dragging", `Dragging from ${node.label}. Fly to another socket and press E.`);
+    objectiveText = `Dragging from ${node.label}. Fly to another socket and press E to connect.`;
+    showMessage("Cable dragging", objectiveText);
     updateHud();
     return;
   }
@@ -840,6 +921,8 @@ function handleCableInteraction(node: NetworkNode) {
   pulseMachine(node.mesh);
   cancelCableDrag();
   recomputeNetwork();
+  refreshGuidedTutorial();
+  objectiveText = getNextObjective();
   showMessage("Cable connected", `${newCable.from.label} linked into ${node.label}.`);
   updateHud();
 }
@@ -916,7 +999,7 @@ function endRun(title: string, rewardMultiplier: number) {
 
 function startRun() {
   clearRunEntities();
-  player.mesh.position.set(0, 1.15, 28);
+  player.mesh.position.set(0, 1.15, 42);
   player.velocity.set(0, 0, 0);
   player.heading = Math.PI;
   player.cargo = 0;
@@ -960,16 +1043,24 @@ function updateHud() {
     : `${connectedNodes}/${networkNodes.length} nodes`;
   const target = getSelectedEnemy();
   hud.targetStatus.textContent = target
-    ? `${Math.ceil(target.hp)}/${Math.ceil(target.maxHp)}`
+    ? `${target.role} ${Math.ceil(target.hp)}/${Math.ceil(target.maxHp)}`
     : "None";
-  hud.abilityStatus.textContent = `Q ${player.basicAttackCooldown > 0 ? player.basicAttackCooldown.toFixed(1) : "ready"} | ${player.specialCooldowns
-    .map((cooldown, index) => `${index + 1}:${cooldown > 0 ? cooldown.toFixed(0) : "R"}`)
-    .join(" ")}`;
+  hud.actionBasic.disabled = player.basicAttackCooldown > 0;
+  [hud.actionOne, hud.actionTwo, hud.actionThree, hud.actionFour, hud.actionFive].forEach(
+    (button, index) => {
+      button.disabled = player.specialCooldowns[index] > 0;
+      const label = button.querySelector("span");
+      if (label) {
+        const cooldown = player.specialCooldowns[index];
+        label.textContent = cooldown > 0 ? `${cooldown.toFixed(0)}s` : ["Lance", "Burst", "Snare", "Surge", "Nova"][index];
+      }
+    },
+  );
+  hud.objectiveText.textContent = cableDrag.from
+    ? `Cable in hand: ${cableDrag.from.label}. Press E near another socket.`
+    : getContextObjective();
   hud.credits.textContent = formatNumber(profile.credits);
   hud.craftParts.textContent = formatNumber(profile.craftParts);
-  hud.totalRuns.textContent = formatNumber(profile.totalRuns);
-  hud.bestRun.textContent = formatNumber(profile.bestRunCredits);
-  hud.lifetimeScrap.textContent = formatNumber(profile.lifetimeScrap);
   hud.connectCable.disabled = false;
   hud.craftPart.disabled = profile.craftParts <= 0;
   hud.menuEnergy.textContent = formatNumber(profile.storedEnergy);
@@ -977,26 +1068,7 @@ function updateHud() {
   hud.menuParts.textContent = formatNumber(profile.craftParts);
   hud.menuEquipment.textContent = `Core ${profile.equipment.core} / Pads ${profile.equipment.pads} / Arc ${profile.equipment.weapon}`;
 
-  const upgradeRenderKey = `${profile.craftParts}:${profile.upgrades.speed}:${profile.upgrades.cargo}:${profile.upgrades.magnet}:${profile.upgrades.refinery}`;
-  if (upgradeRenderKey === lastUpgradeRenderKey) {
-    return;
-  }
-  lastUpgradeRenderKey = upgradeRenderKey;
-
-  (Object.keys(upgradeConfig) as UpgradeKey[]).forEach((key) => {
-    const button = upgradeButtons[key];
-    const config = upgradeConfig[key];
-    const level = profile.upgrades[key];
-    const maxed = level >= config.max;
-    const cost = getUpgradeCost(key);
-    button.disabled = maxed || profile.craftParts < cost;
-    button.innerHTML = `
-      <span class="upgrade-title">${config.label} ${level}/${config.max}</span>
-      <span class="upgrade-meta">${
-        maxed ? "Maxed" : `${formatNumber(cost)} parts`
-      } - ${config.effect}</span>
-    `;
-  });
+  lastUpgradeRenderKey = `${profile.craftParts}:${profile.upgrades.speed}:${profile.upgrades.cargo}:${profile.upgrades.magnet}:${profile.upgrades.refinery}`;
 }
 
 function installDebugHooks() {
@@ -1044,7 +1116,7 @@ function installDebugHooks() {
   };
 
   console.info(`[Scrapline] loaded ${GAME_VERSION}`);
-  console.info("[Scrapline] Expected features: dark cyberpunk arena, green fire orbs, purple hazards, enemy NPCs, Q special attack, E interact, cable-linked machines.");
+    console.info("[Scrapline] Expected features: safe central tutorial zone, node wiring objectives, minimap safe radius, enemies outside center, Q basic attack, 1-5 specials.");
   console.info("[Scrapline] Run window.SCRAPLINE_DEBUG() and paste the output if the scene looks stale.");
 }
 
@@ -1068,6 +1140,13 @@ function updateMinimap() {
     context.arc(half, half, ring * scale, 0, Math.PI * 2);
     context.stroke();
   }
+
+  context.fillStyle = "rgba(49, 255, 188, 0.08)";
+  context.beginPath();
+  context.arc(half, half, SAFE_ZONE_RADIUS * scale, 0, Math.PI * 2);
+  context.fill();
+  context.strokeStyle = "rgba(49, 255, 188, 0.42)";
+  context.stroke();
 
   for (const cable of cables) {
     context.strokeStyle = "rgba(49, 255, 188, 0.76)";
@@ -1126,7 +1205,138 @@ function setMenuOpen(open: boolean) {
   if (open) {
     player.velocity.set(0, 0, 0);
   }
+  objectiveText = open
+    ? "Use the base menu to launch, craft, or review stored resources."
+    : getNextObjective();
+  if (!open) {
+    refreshGuidedTutorial();
+  }
   updateHud();
+}
+
+function advanceTutorial() {
+  setTutorialVisible(false);
+}
+
+function muteGuide() {
+  guideMuted = true;
+  setTutorialVisible(false);
+  hud.guideArrow.classList.add("hidden");
+  objectiveText = "Guide muted. Use E near sockets to drag cables, M for menu, Tab/Q/1-5 for combat.";
+  updateHud();
+}
+
+function refreshGuidedTutorial() {
+  const step = getGuidedStep();
+  tutorialStep = step.index;
+  if (!guideMuted && !menuOpen && !tutorialVisible && !step.done) {
+    setTutorialVisible(true);
+  }
+  updateTutorial();
+}
+
+function setTutorialVisible(visible: boolean) {
+  tutorialVisible = visible && !guideMuted;
+  hud.tutorial.classList.toggle("hidden", !visible);
+}
+
+function updateTutorial() {
+  const step = getGuidedStep();
+  hud.tutorialText.textContent = step.text;
+  hud.nextTutorial.textContent = "Got it";
+  setTutorialVisible(tutorialVisible);
+}
+
+function getContextObjective() {
+  if (!guideMuted) {
+    const guided = getGuidedStep();
+    if (!guided.done) {
+      return guided.text;
+    }
+  }
+
+  const nearbyNode = findNearbyNode(8.5);
+  if (nearbyNode) {
+    return `Near ${nearbyNode.label}. Press E to start or finish a cable.`;
+  }
+  return getNextObjective();
+}
+
+function getGuidedStep() {
+  const steps = [
+    {
+      index: 0,
+      nodeId: "starter-energy",
+      done: isNodeConnected("starter-energy"),
+      text: "Tutorial: connect Main Node to Energy Node. Press E at Main Node, fly to Energy Node, press E again.",
+    },
+    {
+      index: 1,
+      nodeId: "starter-metal",
+      done: isNodeConnected("starter-metal"),
+      text: "Now connect Main Node to Metal Extractor. Metal production needs energy from your network.",
+    },
+    {
+      index: 2,
+      nodeId: "refinery",
+      done: isNodeConnected("refinery"),
+      text: "Connect the Refinery so carried green fire can become stored base energy.",
+    },
+    {
+      index: 3,
+      nodeId: "crafting",
+      done: isNodeConnected("crafting"),
+      text: "Connect Crafting Station. Energy plus metal can now become parts and gear.",
+    },
+    {
+      index: 4,
+      nodeId: undefined,
+      done: profile.storedEnergy >= 18 && profile.storedMetal >= 12,
+      text: "Let connected nodes generate resources. When you have 18 energy and 12 metal, open the menu and craft gear.",
+    },
+  ];
+  return steps.find((step) => !step.done) ?? {
+    index: 5,
+    nodeId: undefined,
+    done: true,
+    text: "Tutorial complete. Explore outward for richer nodes and enemies.",
+  };
+}
+
+function getGuidedNode() {
+  const step = getGuidedStep();
+  if (cableDrag.from) {
+    return step.nodeId
+      ? networkNodes.find((node) => node.id === step.nodeId)
+      : undefined;
+  }
+  return networkNodes.find((node) => node.id === "main-core");
+}
+
+function isNodeConnected(id: string) {
+  return networkNodes.find((node) => node.id === id)?.connected ?? false;
+}
+
+function getNextObjective() {
+  const required: Array<[string, string]> = [
+    ["starter-energy", "Connect Main Node to Energy Node."],
+    ["starter-metal", "Connect Main Node to Metal Extractor."],
+    ["refinery", "Connect Main Node to Refinery."],
+    ["crafting", "Connect Main Node to Crafting Station."],
+  ];
+
+  for (const [nodeId, text] of required) {
+    const node = networkNodes.find((entry) => entry.id === nodeId);
+    if (node && !node.connected) {
+      return text;
+    }
+  }
+
+  if (profile.storedEnergy < 18 || profile.storedMetal < 12) {
+    return "Network online. Let energy and metal build up, then craft in the base menu.";
+  }
+
+  return "Craft equipment in the base menu, then explore outward for richer nodes and enemies.";
 }
 
 function updateCamera(dt: number) {
@@ -1143,8 +1353,98 @@ function updateCamera(dt: number) {
   camera.lookAt(lookTarget);
 }
 
+function updateWorldLabels() {
+  for (const node of networkNodes) {
+    updateLabelPosition(node.labelElement, node.mesh.position, 7.5, true);
+  }
+
+  for (const enemy of enemies) {
+    enemy.targetRing.position.x = enemy.mesh.position.x;
+    enemy.targetRing.position.z = enemy.mesh.position.z;
+    const selected = getSelectedEnemy() === enemy;
+    enemy.label.classList.toggle("targeted", selected);
+    enemy.label.style.display = enemy.alive && selected ? "block" : "none";
+    if (enemy.alive && selected) {
+      updateLabelPosition(enemy.label, enemy.mesh.position, 4.2, true);
+    }
+  }
+
+  updateGuideArrow();
+}
+
+function updateLabelPosition(
+  element: HTMLElement,
+  worldPosition: THREE.Vector3,
+  yOffset: number,
+  visible: boolean,
+) {
+  if (!visible) {
+    element.style.display = "none";
+    return;
+  }
+
+  const projected = tempVector2
+    .copy(worldPosition)
+    .add(new THREE.Vector3(0, yOffset, 0))
+    .project(camera);
+  const onScreen =
+    projected.z < 1 &&
+    projected.x > -1.2 &&
+    projected.x < 1.2 &&
+    projected.y > -1.2 &&
+    projected.y < 1.2;
+
+  element.style.display = onScreen ? "block" : "none";
+  if (!onScreen) {
+    return;
+  }
+
+  element.style.left = `${((projected.x + 1) / 2) * window.innerWidth}px`;
+  element.style.top = `${((-projected.y + 1) / 2) * window.innerHeight}px`;
+}
+
+function updateGuideArrow() {
+  if (guideMuted || menuOpen) {
+    hud.guideArrow.classList.add("hidden");
+    return;
+  }
+
+  const node = getGuidedNode();
+  if (!node) {
+    hud.guideArrow.classList.add("hidden");
+    return;
+  }
+
+  const projected = tempVector2
+    .copy(node.mesh.position)
+    .add(new THREE.Vector3(0, 10, 0))
+    .project(camera);
+  const onScreen = projected.z < 1 && projected.x > -1 && projected.x < 1 && projected.y > -1 && projected.y < 1;
+
+  hud.guideArrow.classList.toggle("hidden", !onScreen);
+  if (!onScreen) {
+    return;
+  }
+
+  hud.guideArrow.style.left = `${((projected.x + 1) / 2) * window.innerWidth}px`;
+  hud.guideArrow.style.top = `${((-projected.y + 1) / 2) * window.innerHeight - 52}px`;
+}
+
+function createWorldLabel(title: string, subtitle: string) {
+  const label = document.createElement("div");
+  label.className = "world-label";
+  label.innerHTML = `${title}<span>${subtitle}</span>`;
+  return label;
+}
+
 function animateWorld(dt: number) {
   const time = performance.now() * 0.001;
+  player.mesh.traverse((child) => {
+    if (child.name === "engine-glow") {
+      child.scale.setScalar(1 + Math.sin(time * 8) * 0.08);
+    }
+  });
+
   for (const orb of orbs) {
     if (!orb.collected) {
       orb.mesh.rotation.y += dt * 2.2;
@@ -1173,9 +1473,9 @@ function spawnOrbs() {
       value === 5 ? sharedRareOrbMaterial : sharedOrbMaterial,
     );
     const position =
-      index < 22
-        ? randomClusterPosition(new THREE.Vector3(0, 0, 10), 7, 24)
-        : randomFieldPosition(18, ARENA_HALF_SIZE - 10);
+      index < 26
+        ? randomClusterPosition(new THREE.Vector3(0, 0, 34), 18, 42)
+        : randomFieldPosition(SAFE_ZONE_RADIUS + 8, ARENA_HALF_SIZE - 10);
     mesh.position.set(position.x, 1.1, position.z);
     mesh.castShadow = false;
     scene.add(mesh);
@@ -1202,10 +1502,7 @@ function spawnHazards() {
         color: 0x7a1cff,
       }),
     );
-    const position =
-      index < 4
-        ? randomClusterPosition(new THREE.Vector3(18, 0, 12), 5, 18)
-        : randomFieldPosition(26, ARENA_HALF_SIZE - 12);
+    const position = randomFieldPosition(SAFE_ZONE_RADIUS + 12, ARENA_HALF_SIZE - 12);
     mesh.position.set(position.x, 1.2, position.z);
     scene.add(mesh);
 
@@ -1228,20 +1525,20 @@ function spawnHazards() {
 function spawnEnemies() {
   for (const enemy of enemies) {
     scene.remove(enemy.mesh);
+    scene.remove(enemy.targetRing);
+    enemy.label.remove();
   }
   enemies.length = 0;
 
   for (let index = 0; index < ENEMY_COUNT; index += 1) {
-    const enemy = createDemonUnit();
-    const anchor =
-      index < 6
-        ? new THREE.Vector3(-18 + index * 6, 0, 2 - (index % 2) * 10)
-        : undefined;
-    const position = anchor
-      ? { x: anchor.x, z: anchor.z }
-      : randomFieldPosition(34, ARENA_HALF_SIZE - 14);
+    const role: EnemyRole = index % 5 === 0 ? "logi" : index % 3 === 0 ? "ranged" : "melee";
+    const enemy = createDemonUnit(role);
+    const position = randomFieldPosition(SAFE_ZONE_RADIUS + 18, ARENA_HALF_SIZE - 14);
     enemy.mesh.position.set(position.x, 0.8, position.z);
+    enemy.targetRing.position.set(position.x, 0.08, position.z);
     scene.add(enemy.mesh);
+    scene.add(enemy.targetRing);
+    hud.worldLabels.append(enemy.label);
     enemies.push(enemy);
   }
 }
@@ -1268,8 +1565,8 @@ function spawnProducedPart() {
 
 function createStarterNetwork() {
   const main = createNetworkNode("main-core", "main", "Main Node", 0x31ffbc, new THREE.Vector3(0, 0.2, 0));
-  const energy = createNetworkNode("starter-energy", "energy", "Energy Node", 0x39ff9d, new THREE.Vector3(-18, 0.2, 8));
-  const metal = createNetworkNode("starter-metal", "metal", "Metal Extractor", 0xb8c7d9, new THREE.Vector3(18, 0.2, 8));
+  const energy = createNetworkNode("starter-energy", "energy", "Energy Node", 0x39ff9d, new THREE.Vector3(-54, 0.2, 18));
+  const metal = createNetworkNode("starter-metal", "metal", "Metal Extractor", 0xb8c7d9, new THREE.Vector3(54, 0.2, 18));
 
   networkNodes.push(
     main,
@@ -1280,6 +1577,7 @@ function createStarterNetwork() {
       kind: "refinery",
       label: "Refinery",
       mesh: refinery,
+      labelElement: createWorldLabel("Refinery", "convert energy"),
       radius: 7,
       connected: false,
     },
@@ -1288,15 +1586,19 @@ function createStarterNetwork() {
       kind: "crafting",
       label: "Crafting Station",
       mesh: craftingStation,
+      labelElement: createWorldLabel("Crafting", "build gear"),
       radius: 7,
       connected: false,
     },
   );
 
-  networkNodes.forEach((node) => scene.add(node.mesh));
+  networkNodes.forEach((node) => {
+    scene.add(node.mesh);
+    hud.worldLabels.append(node.labelElement);
+  });
 
   for (let index = 0; index < 10; index += 1) {
-    const distance = 55 + index * 16;
+    const distance = 105 + index * 24;
     const angle = index * 1.73;
     const kind: NodeKind = index % 2 === 0 ? "energy" : "metal";
     const node = createNetworkNode(
@@ -1308,6 +1610,7 @@ function createStarterNetwork() {
     );
     networkNodes.push(node);
     scene.add(node.mesh);
+    hud.worldLabels.append(node.labelElement);
   }
 }
 
@@ -1348,6 +1651,7 @@ function createNetworkNode(
     kind,
     label,
     mesh: group,
+    labelElement: createWorldLabel(label, kind === "main" ? "power core" : kind),
     radius: kind === "main" ? 9 : 7,
     connected: kind === "main",
   };
@@ -1464,6 +1768,29 @@ function createNebuchadnezzarCraft() {
   cabin.castShadow = true;
   group.add(cabin);
 
+  const wingMaterial = new THREE.MeshStandardMaterial({
+    color: 0x162638,
+    emissive: 0x031b18,
+    emissiveIntensity: 0.35,
+    roughness: 0.28,
+    metalness: 0.74,
+  });
+
+  for (const x of [-1.75, 1.75]) {
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.18, 3.8), wingMaterial);
+    wing.position.set(x, 0.38, -0.15);
+    wing.rotation.z = x > 0 ? -0.16 : 0.16;
+    group.add(wing);
+
+    const rail = new THREE.Mesh(
+      new THREE.BoxGeometry(0.12, 0.12, 4.7),
+      new THREE.MeshBasicMaterial({ color: 0x31ffbc }),
+    );
+    rail.position.set(x * 1.05, 0.66, -0.2);
+    rail.name = "engine-glow";
+    group.add(rail);
+  }
+
   for (const x of [-1.75, 1.75]) {
     for (const z of [-1.55, 1.55]) {
       const pad = new THREE.Mesh(
@@ -1473,22 +1800,59 @@ function createNebuchadnezzarCraft() {
       pad.name = "hover-pad";
       pad.position.set(x, -0.05, z);
       group.add(pad);
+
+      const disc = new THREE.Mesh(
+        new THREE.TorusGeometry(0.82, 0.045, 6, 32),
+        new THREE.MeshBasicMaterial({ color: 0x9dfff0 }),
+      );
+      disc.name = "engine-glow";
+      disc.position.set(x, -0.07, z);
+      disc.rotation.x = Math.PI / 2;
+      group.add(disc);
     }
   }
+
+  const tail = new THREE.Mesh(
+    new THREE.ConeGeometry(0.7, 2.4, 4),
+    new THREE.MeshStandardMaterial({
+      color: 0x0c131d,
+      emissive: 0x31ffbc,
+      emissiveIntensity: 0.35,
+      roughness: 0.24,
+      metalness: 0.7,
+    }),
+  );
+  tail.position.set(0, 0.48, -2.85);
+  tail.rotation.x = -Math.PI / 2;
+  tail.rotation.y = Math.PI / 4;
+  group.add(tail);
 
   group.position.set(0, 1.15, 28);
   group.rotation.y = Math.PI;
   return group;
 }
 
-function createDemonUnit(): Enemy {
+function createDemonUnit(role: EnemyRole): Enemy {
   const group = new THREE.Group();
+  const roleColor = role === "melee" ? 0xff2d6f : role === "ranged" ? 0x9d34ff : 0x39ff9d;
+  const label = createWorldLabel(role.toUpperCase(), role === "logi" ? "healer" : role === "ranged" ? "caster" : "charger");
+  const targetRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.9, 0.06, 6, 40),
+    new THREE.MeshBasicMaterial({ color: 0xff2d6f }),
+  );
+  targetRing.rotation.x = Math.PI / 2;
+  targetRing.visible = false;
+
   const body = new THREE.Mesh(
-    new THREE.ConeGeometry(1.05, 2.4, 5),
+    role === "ranged"
+      ? new THREE.OctahedronGeometry(1.25, 0)
+      : role === "logi"
+        ? new THREE.CylinderGeometry(0.72, 1.05, 2.35, 6)
+        : new THREE.ConeGeometry(1.05, 2.6, 5),
     new THREE.MeshStandardMaterial({
       color: 0x16071e,
-      emissive: 0x7a00ff,
-      emissiveIntensity: 0.9,
+      emissive: roleColor,
+      emissiveIntensity: 0.95,
       roughness: 0.48,
       metalness: 0.18,
     }),
@@ -1499,27 +1863,51 @@ function createDemonUnit(): Enemy {
 
   const core = new THREE.Mesh(
     new THREE.SphereGeometry(0.42, 16, 16),
-    new THREE.MeshBasicMaterial({ color: 0xff2d6f }),
+    new THREE.MeshBasicMaterial({ color: roleColor }),
   );
-  core.position.y = 1.42;
+  core.position.y = role === "ranged" ? 1.1 : 1.42;
   group.add(core);
 
   for (const x of [-0.85, 0.85]) {
     const horn = new THREE.Mesh(
       new THREE.ConeGeometry(0.18, 0.78, 8),
-      new THREE.MeshBasicMaterial({ color: 0xff2d6f }),
+      new THREE.MeshBasicMaterial({ color: roleColor }),
     );
     horn.position.set(x, 2.35, -0.12);
     horn.rotation.z = x > 0 ? -0.45 : 0.45;
     group.add(horn);
   }
 
-  const maxHp = 55 + Math.random() * 30;
+  if (role === "ranged") {
+    const staff = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 2.6, 0.16),
+      new THREE.MeshBasicMaterial({ color: 0xd9c7ff }),
+    );
+    staff.position.set(1.15, 1.35, 0);
+    staff.rotation.z = -0.2;
+    group.add(staff);
+  }
+
+  if (role === "logi") {
+    const halo = new THREE.Mesh(
+      new THREE.TorusGeometry(0.98, 0.055, 6, 36),
+      new THREE.MeshBasicMaterial({ color: 0x39ff9d }),
+    );
+    halo.position.y = 2.55;
+    halo.rotation.x = Math.PI / 2;
+    group.add(halo);
+  }
+
+  const maxHp =
+    role === "melee" ? 72 + Math.random() * 24 : role === "ranged" ? 48 + Math.random() * 18 : 60;
   return {
     mesh: group,
+    role,
+    label,
+    targetRing,
     hp: maxHp,
     maxHp,
-    speed: 4.2 + Math.random() * 2.4,
+    speed: role === "melee" ? 6.2 : role === "ranged" ? 4.2 : 3.8,
     attackCooldown: Math.random() * 2,
     specialCooldown: 4 + Math.random() * 4,
     alive: true,
@@ -1685,7 +2073,7 @@ function createArena() {
       new THREE.BoxGeometry(2 + Math.random() * 3.5, height, 2 + Math.random() * 3.5),
       towerMaterial,
     );
-    const position = randomFieldPosition(12, ARENA_HALF_SIZE - 8);
+    const position = randomFieldPosition(SAFE_ZONE_RADIUS + 12, ARENA_HALF_SIZE - 8);
     tower.position.set(position.x, height / 2, position.z);
     tower.rotation.y = Math.random() * Math.PI;
     scene.add(tower);
@@ -1701,7 +2089,7 @@ function createArena() {
       new THREE.BoxGeometry(0.08, 3 + Math.random() * 10, 0.08),
       rainMaterial,
     );
-    const position = randomFieldPosition(20, ARENA_HALF_SIZE - 4);
+    const position = randomFieldPosition(SAFE_ZONE_RADIUS + 16, ARENA_HALF_SIZE - 4);
     strip.position.set(position.x, 8 + Math.random() * 18, position.z);
     scene.add(strip);
   }
@@ -1742,14 +2130,17 @@ function wireUi() {
   hud.restart.addEventListener("click", startRun);
   hud.connectCable.addEventListener("click", connectCable);
   hud.craftPart.addEventListener("click", craftUpgradePart);
-  hud.extract.addEventListener("click", () => setMenuOpen(true));
   hud.openMenu.addEventListener("click", () => setMenuOpen(true));
   hud.launchRun.addEventListener("click", startRun);
   hud.closeMenu.addEventListener("click", () => setMenuOpen(false));
   hud.menuCraft.addEventListener("click", craftEquipmentFromMenu);
-  (Object.keys(upgradeButtons) as UpgradeKey[]).forEach((key) => {
-    upgradeButtons[key].addEventListener("click", () => buyUpgrade(key));
-  });
+  hud.nextTutorial.addEventListener("click", advanceTutorial);
+  hud.skipTutorial.addEventListener("click", muteGuide);
+  hud.closeTutorialCard.addEventListener("click", () => setTutorialVisible(false));
+  hud.actionBasic.addEventListener("click", fireBasicAttack);
+  [hud.actionOne, hud.actionTwo, hud.actionThree, hud.actionFour, hud.actionFive].forEach(
+    (button, index) => button.addEventListener("click", () => fireSpecialAttack(index)),
+  );
 }
 
 function craftEquipmentFromMenu() {

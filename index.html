@@ -9,7 +9,8 @@
     <div id="app">
       <canvas id="game"></canvas>
       <div id="hud">
-        <section class="panel run-panel">
+        <div id="worldLabels"></div>
+        <section class="panel top-hud">
           <div>
             <span class="label">Time</span>
             <strong id="time">15:00</strong>
@@ -34,54 +35,38 @@
             <span class="label">Base Metal</span>
             <strong id="baseMetal">0</strong>
           </div>
-          <div>
-            <span class="label">Run Credits</span>
-            <strong id="runCredits">0</strong>
-          </div>
-          <div>
-            <span class="label">Orbs</span>
-            <strong id="runScrap">0</strong>
-          </div>
-          <div>
-            <span class="label">Kills</span>
-            <strong id="kills">0</strong>
-          </div>
-          <div>
-            <span class="label">Machine</span>
-            <strong id="machineStatus">Offline</strong>
-          </div>
-          <div>
-            <span class="label">Target</span>
-            <strong id="targetStatus">None</strong>
-          </div>
-          <div>
-            <span class="label">Abilities</span>
-            <strong id="abilityStatus">Q 1 2 3 4 5</strong>
-          </div>
         </section>
 
-        <section class="panel profile-panel">
-          <div class="panel-title">Profile</div>
+        <section class="panel guide-panel">
+          <div class="panel-title">Guide</div>
+          <div id="objectiveText" class="objective-text">Launch from the base menu.</div>
+          <button id="skipTutorial" type="button">Mute guide</button>
+        </section>
+
+        <section class="target-panel">
+          <span class="label">Target</span>
+          <strong id="targetStatus">None</strong>
+        </section>
+
+        <section class="action-bar">
+          <button id="actionBasic" type="button"><strong>Q</strong><span>Basic</span></button>
+          <button id="actionOne" type="button"><strong>1</strong><span>Lance</span></button>
+          <button id="actionTwo" type="button"><strong>2</strong><span>Burst</span></button>
+          <button id="actionThree" type="button"><strong>3</strong><span>Snare</span></button>
+          <button id="actionFour" type="button"><strong>4</strong><span>Surge</span></button>
+          <button id="actionFive" type="button"><strong>5</strong><span>Nova</span></button>
+        </section>
+
+        <section class="panel quick-panel">
+          <div class="panel-title">Network</div>
+          <div class="stat-row"><span>Nodes</span><strong id="machineStatus">0/0</strong></div>
           <div class="stat-row"><span>Credits</span><strong id="credits">0</strong></div>
           <div class="stat-row"><span>Craft Parts</span><strong id="craftParts">0</strong></div>
-          <div class="stat-row"><span>Total Runs</span><strong id="totalRuns">0</strong></div>
-          <div class="stat-row"><span>Best Run</span><strong id="bestRun">0</strong></div>
-          <div class="stat-row"><span>Lifetime Orbs</span><strong id="lifetimeScrap">0</strong></div>
-        </section>
-
-        <section class="panel upgrade-panel">
-          <div class="panel-title">Craft Upgrades</div>
-          <button id="upgradeSpeed" type="button"></button>
-          <button id="upgradeCargo" type="button"></button>
-          <button id="upgradeMagnet" type="button"></button>
-          <button id="upgradeRefinery" type="button"></button>
-        </section>
-
-        <section class="panel objective-panel">
-          <div class="panel-title">Field Network</div>
+          <div class="stat-row"><span>Run Credits</span><strong id="runCredits">0</strong></div>
+          <div class="stat-row"><span>Run Orbs</span><strong id="runScrap">0</strong></div>
+          <div class="stat-row"><span>Kills</span><strong id="kills">0</strong></div>
           <button id="connectCable" type="button">Start cable drag</button>
           <button id="craftPart" type="button">Craft hover part</button>
-          <button id="extract" type="button">Extract run early</button>
           <button id="openMenu" type="button">Open base menu</button>
         </section>
 
@@ -92,7 +77,7 @@
 
         <section id="message" class="message-panel">
           <strong>Scrapline Runner</strong>
-          <span>Build: <b id="buildVersion">loading</b> - World 360m - network builder map active.</span>
+          <span>Build: <b id="buildVersion">loading</b> - labels, cone targeting, enemy roles.</span>
         </section>
 
         <section id="summary" class="summary hidden">
@@ -138,8 +123,24 @@
             </div>
           </div>
         </section>
+
+        <section id="tutorial" class="tutorial">
+          <div class="tutorial-card">
+            <span class="label">Skippable Tutorial</span>
+            <h1>Build The First Network</h1>
+            <p id="tutorialText">
+              Start in the safe center. Connect the Main Node to the Energy Node, Metal Extractor, Refinery, and Crafting Station.
+            </p>
+            <div class="tutorial-actions">
+              <button id="nextTutorial" type="button">Next</button>
+              <button id="closeTutorialCard" type="button">Close card</button>
+            </div>
+          </div>
+        </section>
+
+        <div id="guideArrow" class="guide-arrow hidden">▲</div>
       </div>
     </div>
-    <script type="module" src="/src/main.ts?v=network-builder-v5"></script>
+    <script type="module" src="/src/main.ts?v=network-builder-v8-labels-combat"></script>
   </body>
 </html>
