@@ -1,6 +1,6 @@
-# Browser Game Project
+# Scrapline Runner
 
-This repository is for building a browser-based 3D / physics-driven video game with an AI coding agent workflow.
+Scrapline Runner is a browser-based third-person 3D prototype about cyberpunk hovercraft runs, green fire energy harvesting, demonic enemies, cable-linked automation, crafting, and persistent local progression.
 
 ## Intended Workflow
 
@@ -27,18 +27,19 @@ Core project guidance lives in:
 
 ## Local Development
 
-This project is expected to run through a local development server.
-
-Typical workflow:
+Install dependencies:
 
 ```bash
 npm install
+```
+
+Start the local dev server:
+
+```bash
 npm run dev
 ```
 
-Then open the local address printed in the terminal.
-
-For Vite projects, this is commonly:
+Then open the local address printed in the terminal. Vite commonly uses:
 
 ```text
 http://localhost:5173
@@ -64,24 +65,23 @@ npm run preview
 
 ## Suggested First-Time Setup
 
-If the codebase has not been scaffolded yet, create it with:
+The project is already scaffolded with Vite, TypeScript, and Three.js.
 
-```bash
-npm create vite@latest
-```
+## First Playable Controls
 
-Recommended starting choices:
+- `WASD` or arrow keys: drive and steer
+- `Shift`: boost
+- `Q`: fire the forward special attack
+- `E`: interact with extraction or nearby machine sockets
+- Drive through green fire energy orbs to load cargo
+- Drive to the green refinery station to convert cargo into credits and machine energy
+- Use the Field Network panel or `E` near the machines to connect the refinery cable
+- Collect physical hover parts produced by the fabricator
+- Craft upgrades at the cyan crafting station or buy specific upgrades from the right-side panel
+- Use the extraction pad or Field Network button to end a run early
+- Start another run from the end-of-run summary
 
-- Framework: Vanilla
-- Variant: TypeScript
-
-Then:
-
-```bash
-cd your-project-name
-npm install
-npm run dev
-```
+Progression is stored locally in browser storage. Clearing site data resets the profile.
 
 ---
 
