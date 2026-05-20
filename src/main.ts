@@ -2,15 +2,20 @@ import * as THREE from "three";
 import "./style.css";
 
 type UpgradeKey = "speed" | "cargo" | "magnet" | "refinery";
+type NodeKind = "main" | "energy" | "metal" | "refinery" | "crafting";
+type EquipmentSlot = "core" | "pads" | "weapon";
 
 type Profile = {
   credits: number;
   craftParts: number;
+  storedEnergy: number;
+  storedMetal: number;
   totalRuns: number;
   bestRunCredits: number;
   lifetimeScrap: number;
   lifetimeRefined: number;
   lifetimeKills: number;
+  equipment: Record<EquipmentSlot, number>;
   upgrades: Record<UpgradeKey, number>;
 };
 
@@ -51,10 +56,25 @@ type ProducedPart = {
   collected: boolean;
 };
 
-const GAME_VERSION = "cyberpunk-combat-automation-v4-perf";
+type NetworkNode = {
+  id: string;
+  kind: NodeKind;
+  label: string;
+  mesh: THREE.Group;
+  radius: number;
+  connected: boolean;
+};
+
+type Cable = {
+  from: NetworkNode;
+  to: NetworkNode;
+  mesh: THREE.Mesh;
+};
+
+const GAME_VERSION = "network-builder-v5";
 const RUN_LENGTH_SECONDS = 15 * 60;
-const ARENA_HALF_SIZE = 96;
-const ORB_COUNT = 120;
+const ARENA_HALF_SIZE = 180;
+const ORB_COUNT = 150;
 const HAZARD_COUNT = 10;
 const ENEMY_COUNT = 12;
 const PROFILE_KEY = "scrapline-runner-profile-v2";
@@ -92,11 +112,18 @@ const upgradeConfig: Record<
 const defaultProfile = (): Profile => ({
   credits: 0,
   craftParts: 0,
+  storedEnergy: 0,
+  storedMetal: 0,
   totalRuns: 0,
   bestRunCredits: 0,
   lifetimeScrap: 0,
   lifetimeRefined: 0,
   lifetimeKills: 0,
+  equipment: {
+    core: 1,
+    pads: 1,
+    weapon: 1,
+  },
   upgrades: {
     speed: 0,
     cargo: 0,
@@ -115,10 +142,14 @@ const hud = {
   cargo: mustElement("#cargo"),
   health: mustElement("#health"),
   parts: mustElement("#parts"),
+  baseEnergy: mustElement("#baseEnergy"),
+  baseMetal: mustElement("#baseMetal"),
   runCredits: mustElement("#runCredits"),
   runScrap: mustElement("#runScrap"),
   kills: mustElement("#kills"),
   machineStatus: mustElement("#machineStatus"),
+  targetStatus: mustElement("#targetStatus"),
+  abilityStatus: mustElement("#abilityStatus"),
   credits: mustElement("#credits"),
   craftParts: mustElement("#craftParts"),
   totalRuns: mustElement("#totalRuns"),
@@ -137,6 +168,16 @@ const hud = {
   connectCable: mustElement<HTMLButtonElement>("#connectCable"),
   craftPart: mustElement<HTMLButtonElement>("#craftPart"),
   extract: mustElement<HTMLButtonElement>("#extract"),
+  openMenu: mustElement<HTMLButtonElement>("#openMenu"),
+  minimap: mustElement<HTMLCanvasElement>("#minimap"),
+  baseMenu: mustElement("#baseMenu"),
+  launchRun: mustElement<HTMLButtonElement>("#launchRun"),
+  menuCraft: mustElement<HTMLButtonElement>("#menuCraft"),
+  closeMenu: mustElement<HTMLButtonElement>("#closeMenu"),
+  menuEnergy: mustElement("#menuEnergy"),
+  menuMetal: mustElement("#menuMetal"),
+  menuParts: mustElement("#menuParts"),
+  menuEquipment: mustElement("#menuEquipment"),
 };
 
 const upgradeButtons: Record<UpgradeKey, HTMLButtonElement> = {
@@ -169,6 +210,8 @@ const hazards: Hazard[] = [];
 const enemies: Enemy[] = [];
 const projectiles: Projectile[] = [];
 const producedParts: ProducedPart[] = [];
+const networkNodes: NetworkNode[] = [];
+const cables: Cable[] = [];
 const tempVector = new THREE.Vector3();
 const tempVector2 = new THREE.Vector3();
 const sharedOrbGeometry = new THREE.SphereGeometry(0.52, 10, 8);
@@ -177,6 +220,17 @@ const sharedOrbMaterial = new THREE.MeshBasicMaterial({ color: 0x39ff9d });
 const sharedRareOrbMaterial = new THREE.MeshBasicMaterial({ color: 0xcaff79 });
 let hudUpdateCooldown = 0;
 let lastUpgradeRenderKey = "";
+let minimapUpdateCooldown = 0;
+let selectedEnemyIndex = -1;
+let menuOpen = true;
+
+const cableDrag: {
+  from: NetworkNode | null;
+  preview: THREE.Mesh | null;
+} = {
+  from: null,
+  preview: null,
+};
 
 const player = {
   mesh: createNebuchadnezzarCraft(),
@@ -190,8 +244,9 @@ const player = {
   health: 100,
   timeLeft: RUN_LENGTH_SECONDS,
   active: true,
-  autoAttackCooldown: 0,
+  basicAttackCooldown: 0,
   specialCooldown: 0,
+  specialCooldowns: [0, 0, 0, 0, 0],
 };
 
 declare global {
@@ -204,20 +259,17 @@ const refinery = createMachine("refinery", 0x18ff98);
 const fabricator = createMachine("fabricator", 0xa855ff);
 const craftingStation = createMachine("crafting", 0x30a6ff);
 const extractor = createExtractor();
-const cableLine = createCableLine();
 
 refinery.position.set(-10, 0.2, -18);
 fabricator.position.set(12, 0.2, -18);
 craftingStation.position.set(0, 0.2, -5);
 extractor.position.set(0, 0.1, 20);
-cableLine.visible = false;
 
 scene.add(player.mesh);
 scene.add(refinery);
 scene.add(fabricator);
 scene.add(craftingStation);
 scene.add(extractor);
-scene.add(cableLine);
 
 const automation = {
   connected: false,
@@ -227,6 +279,8 @@ const automation = {
 
 setupLighting();
 createArena();
+createStarterNetwork();
+applyEquipmentAppearance();
 spawnOrbs();
 spawnHazards();
 spawnEnemies();
@@ -250,11 +304,21 @@ if (import.meta.hot) {
 window.addEventListener("resize", resize);
 window.addEventListener("keydown", (event) => {
   keys.add(event.code);
+  if (event.code === "Tab") {
+    event.preventDefault();
+    cycleTarget(event.shiftKey ? -1 : 1);
+  }
+  if (event.code === "KeyM") {
+    setMenuOpen(!menuOpen);
+  }
   if (event.code === "KeyR" && !player.active) {
     startRun();
   }
   if (event.code === "KeyQ" && player.active) {
-    fireSpecialAttack();
+    fireBasicAttack();
+  }
+  if (/^Digit[1-5]$/.test(event.code) && player.active) {
+    fireSpecialAttack(Number(event.code.replace("Digit", "")) - 1);
   }
   if (event.code === "KeyE" && player.active) {
     interact();
@@ -265,7 +329,7 @@ window.addEventListener("keyup", (event) => keys.delete(event.code));
 function tick() {
   const dt = Math.min(clock.getDelta(), 0.033);
 
-  if (player.active) {
+  if (player.active && !menuOpen) {
     updateRun(dt);
   }
 
@@ -276,8 +340,11 @@ function tick() {
 
 function updateRun(dt: number) {
   player.timeLeft = Math.max(0, player.timeLeft - dt);
-  player.autoAttackCooldown = Math.max(0, player.autoAttackCooldown - dt);
+  player.basicAttackCooldown = Math.max(0, player.basicAttackCooldown - dt);
   player.specialCooldown = Math.max(0, player.specialCooldown - dt);
+  player.specialCooldowns = player.specialCooldowns.map((cooldown) =>
+    Math.max(0, cooldown - dt),
+  );
 
   updatePlayer(dt);
   collectNearbyOrbs();
@@ -287,11 +354,17 @@ function updateRun(dt: number) {
   updateHazards(dt);
   updateEnemies(dt);
   updateProjectiles(dt);
-  updateCombat(dt);
+  updateCablePreview();
+  updateNetworkProduction(dt);
   hudUpdateCooldown -= dt;
   if (hudUpdateCooldown <= 0) {
     hudUpdateCooldown = 0.12;
     updateHud();
+  }
+  minimapUpdateCooldown -= dt;
+  if (minimapUpdateCooldown <= 0) {
+    minimapUpdateCooldown = 0.18;
+    updateMinimap();
   }
 
   if (player.health <= 0) {
@@ -390,6 +463,8 @@ function depositCargoIfNearRefinery() {
   const energyToMachines = player.cargo;
   player.runCredits += credits;
   automation.storedEnergy += energyToMachines;
+  profile.storedEnergy += energyToMachines;
+  saveProfile();
   player.cargo = 0;
   pulseMachine(refinery);
   showMessage("Green fire refined", `${credits} credits banked. ${energyToMachines} energy routed to the field network.`);
@@ -413,6 +488,55 @@ function updateAutomation(dt: number) {
     } else {
       automation.storedEnergy = 0;
     }
+  }
+}
+
+function updateNetworkProduction(dt: number) {
+  const energyNodes = networkNodes.filter((node) => node.kind === "energy" && node.connected).length;
+  const metalNodes = networkNodes.filter((node) => node.kind === "metal" && node.connected).length;
+  const refineryOnline = networkNodes.some((node) => node.kind === "refinery" && node.connected);
+  const craftingOnline = networkNodes.some((node) => node.kind === "crafting" && node.connected);
+
+  if (energyNodes > 0) {
+    profile.storedEnergy += energyNodes * dt * 0.85;
+  }
+  if (metalNodes > 0 && profile.storedEnergy >= dt * 0.35) {
+    profile.storedEnergy -= dt * 0.35;
+    profile.storedMetal += metalNodes * dt * 0.48;
+  }
+
+  if (refineryOnline && craftingOnline && profile.storedEnergy >= 8 && profile.storedMetal >= 5) {
+    automation.productionProgress += dt * 0.28;
+    if (automation.productionProgress >= 1) {
+      automation.productionProgress = 0;
+      profile.storedEnergy -= 8;
+      profile.storedMetal -= 5;
+      spawnProducedPart();
+      saveProfile();
+      showMessage("Network crafted part", "Energy and metal flowed through the connected base network.");
+    }
+  }
+}
+
+function updateCablePreview() {
+  if (!cableDrag.from || !cableDrag.preview) {
+    return;
+  }
+
+  scene.remove(cableDrag.preview);
+  cableDrag.preview.geometry.dispose();
+  disposeMaterial(cableDrag.preview.material);
+  cableDrag.preview = createCableMesh(cableDrag.from.mesh.position, player.mesh.position, 0x31ffbc, true);
+  scene.add(cableDrag.preview);
+}
+
+function cancelCableDrag() {
+  cableDrag.from = null;
+  if (cableDrag.preview) {
+    scene.remove(cableDrag.preview);
+    cableDrag.preview.geometry.dispose();
+    disposeMaterial(cableDrag.preview.material);
+    cableDrag.preview = null;
   }
 }
 
@@ -500,34 +624,34 @@ function updateProjectiles(dt: number) {
   }
 }
 
-function updateCombat(_dt: number) {
-  if (player.autoAttackCooldown > 0) {
+function fireBasicAttack() {
+  if (player.basicAttackCooldown > 0) {
     return;
   }
 
-  const target = findNearestEnemy(26);
-  if (!target) {
-    return;
-  }
-
-  const direction = tempVector
-    .copy(target.mesh.position)
-    .sub(player.mesh.position)
-    .setY(0)
-    .normalize();
-  firePlayerProjectile(direction, 20, 14, 0x31ffbc);
-  player.autoAttackCooldown = 0.55;
+  const target = getSelectedEnemy() ?? findNearestEnemy(42);
+  const direction = target
+    ? tempVector.copy(target.mesh.position).sub(player.mesh.position).setY(0).normalize()
+    : getForwardVector(player.heading);
+  firePlayerProjectile(direction, 28, 16 + profile.equipment.weapon * 3, 0x31ffbc);
+  player.basicAttackCooldown = Math.max(0.18, 0.58 - profile.equipment.weapon * 0.04);
 }
 
-function fireSpecialAttack() {
-  if (player.specialCooldown > 0) {
+function fireSpecialAttack(slot: number) {
+  if (player.specialCooldowns[slot] > 0) {
     return;
   }
 
-  const direction = getForwardVector(player.heading);
-  firePlayerProjectile(direction, 38, 36, 0xffffff, 1.05);
-  player.specialCooldown = 7.5;
-  showMessage("Pulse lance fired", "Special attack is recharging.");
+  const target = getSelectedEnemy();
+  const direction = target
+    ? tempVector.copy(target.mesh.position).sub(player.mesh.position).setY(0).normalize()
+    : getForwardVector(player.heading);
+  const colors = [0xffffff, 0xff2d6f, 0xa855ff, 0x39ff9d, 0xf6d05f];
+  const damages = [42, 30, 24, 18, 60];
+  const speeds = [40, 30, 24, 34, 22];
+  firePlayerProjectile(direction, speeds[slot], damages[slot], colors[slot], slot === 4 ? 1.2 : 0.82);
+  player.specialCooldowns[slot] = 5.5 + slot * 1.2;
+  showMessage(`Special ${slot + 1}`, "Ability fired. Use Tab to choose targets.");
 }
 
 function firePlayerProjectile(
@@ -623,28 +747,100 @@ function findNearestEnemy(range: number) {
   return nearest;
 }
 
-function interact() {
-  if (extractor.position.distanceTo(player.mesh.position) < 6) {
-    endRun("Manual extraction", 1);
+function getSelectedEnemy() {
+  const alive = enemies.filter((enemy) => enemy.alive);
+  if (alive.length === 0) {
+    selectedEnemyIndex = -1;
+    return undefined;
+  }
+
+  if (selectedEnemyIndex < 0 || selectedEnemyIndex >= alive.length) {
+    selectedEnemyIndex = 0;
+  }
+  return alive[selectedEnemyIndex];
+}
+
+function cycleTarget(direction: 1 | -1) {
+  const alive = enemies.filter((enemy) => enemy.alive);
+  if (alive.length === 0) {
+    selectedEnemyIndex = -1;
+    showMessage("No hostile target", "Explore outward to find enemies.");
+    updateHud();
     return;
   }
 
-  if (isNearMachineNetwork()) {
-    connectCable();
+  selectedEnemyIndex =
+    selectedEnemyIndex < 0
+      ? 0
+      : (selectedEnemyIndex + direction + alive.length) % alive.length;
+  const target = alive[selectedEnemyIndex];
+  const distance = Math.round(target.mesh.position.distanceTo(player.mesh.position));
+  showMessage("Target locked", `Hostile ${selectedEnemyIndex + 1} at ${distance}m.`);
+  updateHud();
+}
+
+function interact() {
+  if (menuOpen) {
+    setMenuOpen(false);
+    return;
   }
+
+  if (extractor.position.distanceTo(player.mesh.position) < 6) {
+    setMenuOpen(true);
+    return;
+  }
+
+  const nearbyNode = findNearbyNode(7.5);
+  if (nearbyNode) {
+    handleCableInteraction(nearbyNode);
+    return;
+  }
+
+  showMessage("No socket in range", "Hover close to a node socket and press E to start or finish a cable.");
 }
 
 function connectCable() {
-  if (!isNearMachineNetwork()) {
-    showMessage("Too far from machine sockets", "Park between the refinery and fabricator to connect the cable.");
+  const nearbyNode = findNearbyNode(8.5);
+  if (!nearbyNode) {
+    showMessage("No socket in range", "Move next to a node and press E or use this button to start a cable drag.");
+    return;
+  }
+  handleCableInteraction(nearbyNode);
+}
+
+function handleCableInteraction(node: NetworkNode) {
+  if (!cableDrag.from) {
+    cableDrag.from = node;
+    cableDrag.preview = createCableMesh(node.mesh.position, player.mesh.position, 0x31ffbc, true);
+    scene.add(cableDrag.preview);
+    showMessage("Cable dragging", `Dragging from ${node.label}. Fly to another socket and press E.`);
+    updateHud();
     return;
   }
 
-  automation.connected = true;
-  cableLine.visible = true;
-  pulseMachine(refinery);
-  pulseMachine(fabricator);
-  showMessage("Cable linked", "Deposited green fire now powers the fabricator.");
+  if (cableDrag.from.id === node.id) {
+    cancelCableDrag();
+    showMessage("Cable cancelled", "Started and ended on the same socket.");
+    updateHud();
+    return;
+  }
+
+  if (hasCable(cableDrag.from, node)) {
+    cancelCableDrag();
+    showMessage("Cable already exists", `${cableDrag.from.label} is already linked to ${node.label}.`);
+    updateHud();
+    return;
+  }
+
+  const mesh = createCableMesh(cableDrag.from.mesh.position, node.mesh.position, 0x31ffbc);
+  scene.add(mesh);
+  const newCable = { from: cableDrag.from, to: node, mesh };
+  cables.push(newCable);
+  pulseMachine(cableDrag.from.mesh);
+  pulseMachine(node.mesh);
+  cancelCableDrag();
+  recomputeNetwork();
+  showMessage("Cable connected", `${newCable.from.label} linked into ${node.label}.`);
   updateHud();
 }
 
@@ -731,13 +927,16 @@ function startRun() {
   player.health = 100;
   player.timeLeft = RUN_LENGTH_SECONDS;
   player.active = true;
-  player.autoAttackCooldown = 0;
+  player.basicAttackCooldown = 0;
   player.specialCooldown = 0;
+  player.specialCooldowns = [0, 0, 0, 0, 0];
   automation.connected = false;
   automation.storedEnergy = 0;
   automation.productionProgress = 0;
-  cableLine.visible = false;
+  selectedEnemyIndex = -1;
+  cancelCableDrag();
   hud.summary.classList.add("hidden");
+  setMenuOpen(false);
   spawnOrbs();
   spawnHazards();
   spawnEnemies();
@@ -750,19 +949,33 @@ function updateHud() {
   hud.cargo.textContent = `${formatNumber(player.cargo)} / ${formatNumber(getCargoCap())}`;
   hud.health.textContent = `${Math.ceil(player.health)}%`;
   hud.parts.textContent = formatNumber(player.runParts);
+  hud.baseEnergy.textContent = formatNumber(profile.storedEnergy);
+  hud.baseMetal.textContent = formatNumber(profile.storedMetal);
   hud.runCredits.textContent = formatNumber(player.runCredits);
   hud.runScrap.textContent = formatNumber(player.runScrap);
   hud.kills.textContent = formatNumber(player.kills);
-  hud.machineStatus.textContent = automation.connected
-    ? `${Math.max(0, Math.floor(automation.storedEnergy))} energy`
-    : "Offline";
+  const connectedNodes = networkNodes.filter((node) => node.connected).length;
+  hud.machineStatus.textContent = cableDrag.from
+    ? `Dragging ${cableDrag.from.label}`
+    : `${connectedNodes}/${networkNodes.length} nodes`;
+  const target = getSelectedEnemy();
+  hud.targetStatus.textContent = target
+    ? `${Math.ceil(target.hp)}/${Math.ceil(target.maxHp)}`
+    : "None";
+  hud.abilityStatus.textContent = `Q ${player.basicAttackCooldown > 0 ? player.basicAttackCooldown.toFixed(1) : "ready"} | ${player.specialCooldowns
+    .map((cooldown, index) => `${index + 1}:${cooldown > 0 ? cooldown.toFixed(0) : "R"}`)
+    .join(" ")}`;
   hud.credits.textContent = formatNumber(profile.credits);
   hud.craftParts.textContent = formatNumber(profile.craftParts);
   hud.totalRuns.textContent = formatNumber(profile.totalRuns);
   hud.bestRun.textContent = formatNumber(profile.bestRunCredits);
   hud.lifetimeScrap.textContent = formatNumber(profile.lifetimeScrap);
-  hud.connectCable.disabled = automation.connected;
+  hud.connectCable.disabled = false;
   hud.craftPart.disabled = profile.craftParts <= 0;
+  hud.menuEnergy.textContent = formatNumber(profile.storedEnergy);
+  hud.menuMetal.textContent = formatNumber(profile.storedMetal);
+  hud.menuParts.textContent = formatNumber(profile.craftParts);
+  hud.menuEquipment.textContent = `Core ${profile.equipment.core} / Pads ${profile.equipment.pads} / Arc ${profile.equipment.weapon}`;
 
   const upgradeRenderKey = `${profile.craftParts}:${profile.upgrades.speed}:${profile.upgrades.cargo}:${profile.upgrades.magnet}:${profile.upgrades.refinery}`;
   if (upgradeRenderKey === lastUpgradeRenderKey) {
@@ -800,6 +1013,14 @@ function installDebugHooks() {
       aliveEnemies: enemies.filter((enemy) => enemy.alive).length,
       producedParts: producedParts.length,
       projectiles: projectiles.length,
+      networkNodes: networkNodes.map((node) => ({
+        id: node.id,
+        kind: node.kind,
+        connected: node.connected,
+        x: Math.round(node.mesh.position.x),
+        z: Math.round(node.mesh.position.z),
+      })),
+      cables: cables.length,
       automation: { ...automation },
       player: {
         position: {
@@ -825,6 +1046,87 @@ function installDebugHooks() {
   console.info(`[Scrapline] loaded ${GAME_VERSION}`);
   console.info("[Scrapline] Expected features: dark cyberpunk arena, green fire orbs, purple hazards, enemy NPCs, Q special attack, E interact, cable-linked machines.");
   console.info("[Scrapline] Run window.SCRAPLINE_DEBUG() and paste the output if the scene looks stale.");
+}
+
+function updateMinimap() {
+  const context = hud.minimap.getContext("2d");
+  if (!context) {
+    return;
+  }
+
+  const size = hud.minimap.width;
+  const half = size / 2;
+  const scale = half / ARENA_HALF_SIZE;
+  context.clearRect(0, 0, size, size);
+  context.fillStyle = "rgba(1, 4, 10, 0.92)";
+  context.fillRect(0, 0, size, size);
+
+  context.strokeStyle = "rgba(49, 255, 188, 0.18)";
+  context.lineWidth = 1;
+  for (let ring = 40; ring <= ARENA_HALF_SIZE; ring += 40) {
+    context.beginPath();
+    context.arc(half, half, ring * scale, 0, Math.PI * 2);
+    context.stroke();
+  }
+
+  for (const cable of cables) {
+    context.strokeStyle = "rgba(49, 255, 188, 0.76)";
+    context.lineWidth = 2;
+    context.beginPath();
+    context.moveTo(half + cable.from.mesh.position.x * scale, half + cable.from.mesh.position.z * scale);
+    context.lineTo(half + cable.to.mesh.position.x * scale, half + cable.to.mesh.position.z * scale);
+    context.stroke();
+  }
+
+  for (const node of networkNodes) {
+    context.fillStyle = node.connected
+      ? node.kind === "metal"
+        ? "#b8c7d9"
+        : "#39ff9d"
+      : "rgba(255,255,255,0.35)";
+    context.beginPath();
+    context.arc(
+      half + node.mesh.position.x * scale,
+      half + node.mesh.position.z * scale,
+      node.kind === "main" ? 5 : 3,
+      0,
+      Math.PI * 2,
+    );
+    context.fill();
+  }
+
+  context.fillStyle = "#ff2d6f";
+  for (const enemy of enemies) {
+    if (!enemy.alive) {
+      continue;
+    }
+    context.fillRect(
+      half + enemy.mesh.position.x * scale - 2,
+      half + enemy.mesh.position.z * scale - 2,
+      4,
+      4,
+    );
+  }
+
+  context.fillStyle = "#ffffff";
+  context.beginPath();
+  context.arc(
+    half + player.mesh.position.x * scale,
+    half + player.mesh.position.z * scale,
+    4,
+    0,
+    Math.PI * 2,
+  );
+  context.fill();
+}
+
+function setMenuOpen(open: boolean) {
+  menuOpen = open;
+  hud.baseMenu.classList.toggle("hidden", !open);
+  if (open) {
+    player.velocity.set(0, 0, 0);
+  }
+  updateHud();
 }
 
 function updateCamera(dt: number) {
@@ -964,6 +1266,159 @@ function spawnProducedPart() {
   producedParts.push({ mesh, collected: false });
 }
 
+function createStarterNetwork() {
+  const main = createNetworkNode("main-core", "main", "Main Node", 0x31ffbc, new THREE.Vector3(0, 0.2, 0));
+  const energy = createNetworkNode("starter-energy", "energy", "Energy Node", 0x39ff9d, new THREE.Vector3(-18, 0.2, 8));
+  const metal = createNetworkNode("starter-metal", "metal", "Metal Extractor", 0xb8c7d9, new THREE.Vector3(18, 0.2, 8));
+
+  networkNodes.push(
+    main,
+    energy,
+    metal,
+    {
+      id: "refinery",
+      kind: "refinery",
+      label: "Refinery",
+      mesh: refinery,
+      radius: 7,
+      connected: false,
+    },
+    {
+      id: "crafting",
+      kind: "crafting",
+      label: "Crafting Station",
+      mesh: craftingStation,
+      radius: 7,
+      connected: false,
+    },
+  );
+
+  networkNodes.forEach((node) => scene.add(node.mesh));
+
+  for (let index = 0; index < 10; index += 1) {
+    const distance = 55 + index * 16;
+    const angle = index * 1.73;
+    const kind: NodeKind = index % 2 === 0 ? "energy" : "metal";
+    const node = createNetworkNode(
+      `outer-${index}`,
+      kind,
+      `${kind === "energy" ? "Energy" : "Metal"} Node T${Math.floor(index / 3) + 2}`,
+      kind === "energy" ? 0x39ff9d : 0xb8c7d9,
+      new THREE.Vector3(Math.cos(angle) * distance, 0.2, Math.sin(angle) * distance),
+    );
+    networkNodes.push(node);
+    scene.add(node.mesh);
+  }
+}
+
+function createNetworkNode(
+  id: string,
+  kind: NodeKind,
+  label: string,
+  color: number,
+  position: THREE.Vector3,
+): NetworkNode {
+  const group = new THREE.Group();
+  const base = new THREE.Mesh(
+    new THREE.CylinderGeometry(kind === "main" ? 5.4 : 3.2, kind === "main" ? 5.4 : 3.2, 0.38, 24),
+    new THREE.MeshBasicMaterial({ color: 0x071018 }),
+  );
+  group.add(base);
+
+  const core = new THREE.Mesh(
+    kind === "metal"
+      ? new THREE.BoxGeometry(2.4, 3.8, 2.4)
+      : new THREE.CylinderGeometry(1.3, kind === "main" ? 2.4 : 1.3, kind === "main" ? 6 : 4, 10),
+    new THREE.MeshBasicMaterial({ color }),
+  );
+  core.position.y = kind === "main" ? 3 : 2;
+  group.add(core);
+
+  const socket = new THREE.Mesh(
+    new THREE.TorusGeometry(kind === "main" ? 5.8 : 3.6, 0.09, 8, 48),
+    new THREE.MeshBasicMaterial({ color }),
+  );
+  socket.rotation.x = Math.PI / 2;
+  socket.position.y = 0.34;
+  group.add(socket);
+
+  group.position.copy(position);
+  return {
+    id,
+    kind,
+    label,
+    mesh: group,
+    radius: kind === "main" ? 9 : 7,
+    connected: kind === "main",
+  };
+}
+
+function createCableMesh(
+  start: THREE.Vector3,
+  end: THREE.Vector3,
+  color: number,
+  preview = false,
+) {
+  const points = [
+    new THREE.Vector3(start.x, 0.65, start.z),
+    new THREE.Vector3((start.x + end.x) / 2, preview ? 1.8 : 0.85, (start.z + end.z) / 2),
+    new THREE.Vector3(end.x, 0.65, end.z),
+  ];
+  const curve = new THREE.CatmullRomCurve3(points);
+  return new THREE.Mesh(
+    new THREE.TubeGeometry(curve, 18, preview ? 0.08 : 0.14, 6),
+    new THREE.MeshBasicMaterial({
+      color,
+      transparent: preview,
+      opacity: preview ? 0.55 : 1,
+    }),
+  );
+}
+
+function findNearbyNode(range: number) {
+  let nearest: NetworkNode | undefined;
+  let nearestDistance = range;
+  for (const node of networkNodes) {
+    const distance = node.mesh.position.distanceTo(player.mesh.position);
+    if (distance < nearestDistance) {
+      nearest = node;
+      nearestDistance = distance;
+    }
+  }
+  return nearest;
+}
+
+function hasCable(a: NetworkNode, b: NetworkNode) {
+  return cables.some(
+    (cable) =>
+      (cable.from.id === a.id && cable.to.id === b.id) ||
+      (cable.from.id === b.id && cable.to.id === a.id),
+  );
+}
+
+function recomputeNetwork() {
+  const connectedIds = new Set<string>(["main-core"]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const cable of cables) {
+      if (connectedIds.has(cable.from.id) && !connectedIds.has(cable.to.id)) {
+        connectedIds.add(cable.to.id);
+        changed = true;
+      }
+      if (connectedIds.has(cable.to.id) && !connectedIds.has(cable.from.id)) {
+        connectedIds.add(cable.from.id);
+        changed = true;
+      }
+    }
+  }
+
+  networkNodes.forEach((node) => {
+    node.connected = connectedIds.has(node.id);
+  });
+  automation.connected = networkNodes.some((node) => node.kind === "refinery" && node.connected);
+}
+
 function createNebuchadnezzarCraft() {
   const group = new THREE.Group();
 
@@ -975,6 +1430,7 @@ function createNebuchadnezzarCraft() {
       metalness: 0.66,
     }),
   );
+  hull.name = "craft-hull";
   hull.position.y = 0.35;
   hull.castShadow = true;
   hull.receiveShadow = true;
@@ -1014,6 +1470,7 @@ function createNebuchadnezzarCraft() {
         new THREE.CylinderGeometry(0.62, 0.72, 0.22, 28),
         new THREE.MeshBasicMaterial({ color: 0x1fffb3 }),
       );
+      pad.name = "hover-pad";
       pad.position.set(x, -0.05, z);
       group.add(pad);
     }
@@ -1285,9 +1742,53 @@ function wireUi() {
   hud.restart.addEventListener("click", startRun);
   hud.connectCable.addEventListener("click", connectCable);
   hud.craftPart.addEventListener("click", craftUpgradePart);
-  hud.extract.addEventListener("click", () => endRun("Manual extraction", 1));
+  hud.extract.addEventListener("click", () => setMenuOpen(true));
+  hud.openMenu.addEventListener("click", () => setMenuOpen(true));
+  hud.launchRun.addEventListener("click", startRun);
+  hud.closeMenu.addEventListener("click", () => setMenuOpen(false));
+  hud.menuCraft.addEventListener("click", craftEquipmentFromMenu);
   (Object.keys(upgradeButtons) as UpgradeKey[]).forEach((key) => {
     upgradeButtons[key].addEventListener("click", () => buyUpgrade(key));
+  });
+}
+
+function craftEquipmentFromMenu() {
+  if (profile.storedEnergy < 18 || profile.storedMetal < 12) {
+    showMessage("Insufficient resources", "Connect energy and metal nodes to feed the crafting station.");
+    return;
+  }
+
+  profile.storedEnergy -= 18;
+  profile.storedMetal -= 12;
+  profile.craftParts += 1;
+  const lowestSlot = (Object.keys(profile.equipment) as EquipmentSlot[]).sort(
+    (a, b) => profile.equipment[a] - profile.equipment[b],
+  )[0];
+  profile.equipment[lowestSlot] += 1;
+  saveProfile();
+  applyEquipmentAppearance();
+  showMessage("Equipment forged", `${lowestSlot} upgraded and one craft part stored.`);
+  updateHud();
+}
+
+function applyEquipmentAppearance() {
+  const padScale = 1 + profile.equipment.pads * 0.055;
+  player.mesh.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) {
+      return;
+    }
+
+    if (child.name === "hover-pad") {
+      child.scale.set(padScale, 1, padScale);
+      if (child.material instanceof THREE.MeshBasicMaterial) {
+        child.material.color.set(profile.equipment.pads >= 4 ? 0xf6d05f : 0x1fffb3);
+      }
+    }
+
+    if (child.name === "craft-hull" && child.material instanceof THREE.MeshStandardMaterial) {
+      child.material.emissive.set(profile.equipment.core >= 4 ? 0x193cff : 0x071117);
+      child.material.emissiveIntensity = profile.equipment.core >= 4 ? 0.35 : 0.08;
+    }
   });
 }
 
@@ -1361,6 +1862,10 @@ function loadProfile(): Profile {
     return {
       ...defaultProfile(),
       ...parsed,
+      equipment: {
+        ...defaultProfile().equipment,
+        ...parsed.equipment,
+      },
       upgrades: {
         ...defaultProfile().upgrades,
         ...parsed.upgrades,

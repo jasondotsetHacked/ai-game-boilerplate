@@ -27,6 +27,14 @@
             <strong id="parts">0</strong>
           </div>
           <div>
+            <span class="label">Base Energy</span>
+            <strong id="baseEnergy">0</strong>
+          </div>
+          <div>
+            <span class="label">Base Metal</span>
+            <strong id="baseMetal">0</strong>
+          </div>
+          <div>
             <span class="label">Run Credits</span>
             <strong id="runCredits">0</strong>
           </div>
@@ -41,6 +49,14 @@
           <div>
             <span class="label">Machine</span>
             <strong id="machineStatus">Offline</strong>
+          </div>
+          <div>
+            <span class="label">Target</span>
+            <strong id="targetStatus">None</strong>
+          </div>
+          <div>
+            <span class="label">Abilities</span>
+            <strong id="abilityStatus">Q 1 2 3 4 5</strong>
           </div>
         </section>
 
@@ -63,14 +79,20 @@
 
         <section class="panel objective-panel">
           <div class="panel-title">Field Network</div>
-          <button id="connectCable" type="button">Connect refinery cable</button>
+          <button id="connectCable" type="button">Start cable drag</button>
           <button id="craftPart" type="button">Craft hover part</button>
           <button id="extract" type="button">Extract run early</button>
+          <button id="openMenu" type="button">Open base menu</button>
+        </section>
+
+        <section class="panel minimap-panel">
+          <div class="panel-title">Minimap</div>
+          <canvas id="minimap" width="220" height="220"></canvas>
         </section>
 
         <section id="message" class="message-panel">
           <strong>Scrapline Runner</strong>
-          <span>Build: <b id="buildVersion">loading</b> - harvest green fire, fight enemies, connect machines, and craft hovercraft upgrades.</span>
+          <span>Build: <b id="buildVersion">loading</b> - World 360m - network builder map active.</span>
         </section>
 
         <section id="summary" class="summary hidden">
@@ -81,8 +103,43 @@
             <button id="restart" type="button">Start Next Run</button>
           </div>
         </section>
+
+        <section id="baseMenu" class="base-menu">
+          <div class="base-menu-card">
+            <div>
+              <span class="label">Base Command</span>
+              <h1>Scrapline Network</h1>
+              <p>
+                Build a powered resource network, craft equipment, and launch into the outer field.
+              </p>
+            </div>
+            <div class="menu-grid">
+              <div>
+                <span class="label">Stored Energy</span>
+                <strong id="menuEnergy">0</strong>
+              </div>
+              <div>
+                <span class="label">Stored Metal</span>
+                <strong id="menuMetal">0</strong>
+              </div>
+              <div>
+                <span class="label">Craft Parts</span>
+                <strong id="menuParts">0</strong>
+              </div>
+              <div>
+                <span class="label">Equipment</span>
+                <strong id="menuEquipment">Core I / Pads I / Arc I</strong>
+              </div>
+            </div>
+            <div class="menu-actions">
+              <button id="launchRun" type="button">Launch field run</button>
+              <button id="menuCraft" type="button">Craft equipment part</button>
+              <button id="closeMenu" type="button">Return to field</button>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/main.ts?v=network-builder-v5"></script>
   </body>
 </html>

@@ -71,14 +71,20 @@ The project is already scaffolded with Vite, TypeScript, and Three.js.
 
 - `WASD` or arrow keys: drive and steer
 - `Shift`: boost
-- `Q`: fire the forward special attack
-- `E`: interact with extraction or nearby machine sockets
+- `Tab` / `Shift+Tab`: cycle hostile targets
+- `Q`: basic attack selected target or forward
+- `1`-`5`: special attacks
+- `E`: interact with extraction, menus, and nearby machine sockets
+- `M`: open or close the base menu
 - Drive through green fire energy orbs to load cargo
-- Drive to the green refinery station to convert cargo into credits and machine energy
-- Use the Field Network panel or `E` near the machines to connect the refinery cable
+- Drive to the green refinery station to convert cargo into credits and stored base energy
+- Press `E` near a node socket to start dragging a cable, then press `E` near another socket to connect it
+- Connect the main node to energy nodes, metal extractors, refinery, and crafting station to power production
 - Collect physical hover parts produced by the fabricator
+- Use the minimap to track player, enemies, nodes, and connected cables
+- Use the base menu to craft equipment, spend resources, and launch or pause field loops
 - Craft upgrades at the cyan crafting station or buy specific upgrades from the right-side panel
-- Use the extraction pad or Field Network button to end a run early
+- Use the extraction pad or Field Network button to return to the base menu
 - Start another run from the end-of-run summary
 
 Progression is stored locally in browser storage. Clearing site data resets the profile.

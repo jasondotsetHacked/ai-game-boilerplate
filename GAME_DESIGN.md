@@ -8,7 +8,7 @@ Scrapline Runner
 
 ## One-Sentence Pitch
 
-A third-person cyberpunk hovercraft game where the player harvests green fire energy, survives demonic enemies, links refinery machines with cables, and crafts persistent upgrades across roguelike-style runs.
+A third-person cyberpunk hovercraft game where the player builds long cable-linked resource networks, harvests energy and metal, fights escalating enemies, crafts equipment, and upgrades a persistent hovercraft between long exploration runs.
 
 ---
 
@@ -25,12 +25,13 @@ Examples:
 Current direction:
 
 - Piloting a snappy Matrix-inspired hovercraft through a large dark cyberpunk field.
-- Harvesting green fire energy orbs under time pressure.
-- Avoiding demonic energy hazards and hostile NPC units.
-- Fighting enemies with auto-attacks and special attacks while staying mobile.
-- Feeding collected energy into refinery machinery and cable-linked fabricators.
-- Producing physical crafting parts that can be collected and spent on hovercraft upgrades.
-- Building an automation chain that starts small but compounds across repeated runs.
+- Starting in a safe central tutorial base that teaches cable connection and resource routing.
+- Manually dragging cables from node to node while hovering, creating visible long-distance networks.
+- Connecting the central main node to energy nodes, metal extractors, refineries, and crafting stations.
+- Exploring farther from the base to find richer nodes, denser enemies, and higher-tier threats.
+- Fighting enemies with target cycling, basic attacks, and numbered special attacks.
+- Producing resources and crafted items that change both craft performance and visual appearance.
+- Returning to menus between long loops to spend points, craft gear, manage equipment, and plan upgrades.
 - Making visible progress in a single day, strong progress over several days, and long-term endgame progress over weeks.
 
 ---
@@ -74,17 +75,18 @@ The initial prototype should include:
 
 ### Primary Goal
 
-Collect green fire energy during timed field runs, survive enemy pressure, refine energy into credits, use cable-linked machines to produce physical parts, and craft upgrades that improve future runs.
+Build and expand a cable-linked base network, collect energy and metal from connected nodes, use those resources at crafting stations to build equipment, explore outward for better nodes and harder fights, and upgrade the hovercraft between runs.
 
 ### Core Loop
 
-1. Start a timed run with the current hovercraft and crafted upgrades.
-2. Drive through a large cyberpunk field collecting green fire energy orbs.
-3. Avoid demonic energy hazards and fight hostile units with auto-attacks and special attacks.
-4. Deliver energy to refinery stations to bank credits and power the machine network.
-5. Manually connect refinery/fabricator machines with cables to produce physical hover parts.
-6. Collect produced parts and craft permanent hovercraft upgrades.
-7. Extract early or survive the full run, then repeat with stronger tools and better automation.
+1. Start from the main base/menu with persistent craft upgrades and equipment.
+2. Launch into the world at the central tutorial node.
+3. Connect the main node to nearby energy and metal nodes by dragging cables while hovering.
+4. Route energy and metal into refinery/crafting buildings.
+5. Craft items, equipment, and building parts that improve or visually change the craft.
+6. Explore farther from the center to discover additional nodes and fight escalating enemies.
+7. Extend the network back toward the main node with long cable runs.
+8. Return to the menu/base loop to spend points, equip items, and plan the next expansion.
 
 ### Win Condition
 
@@ -92,7 +94,7 @@ For the prototype, success is measured by run score, refined output, credits ear
 
 ### Fail Condition
 
-Runs end when the 15-minute timer expires, when the player manually extracts, or when the hovercraft is destroyed. Extraction and timer completion keep full rewards; destruction keeps reduced rewards.
+Runs should support long exploration sessions rather than constant in-world pressure. The player can return to the base/menu to manage progression. If the hovercraft is destroyed, the run ends with reduced or partially dropped rewards.
 
 ---
 
@@ -111,11 +113,13 @@ Snappy arcade hover movement with quick acceleration, responsive steering, light
 - Collect nearby green fire energy orbs.
 - Carry a limited amount of unstable energy.
 - Deposit energy into refinery stations.
-- Auto-attack nearby hostile units.
-- Fire a forward special attack.
-- Connect machine sockets with cables.
-- Collect produced physical parts.
-- Craft permanent hovercraft upgrades.
+- Target-cycle nearest hostile units.
+- Fire a basic attack.
+- Use special attacks on numbered ability slots.
+- Start cable placement from a socket, drag the cable while hovering, and connect it to another compatible socket.
+- Build or connect machines such as energy nodes, metal extractors, refineries, and crafting stations.
+- Craft resources, building parts, and equipment.
+- Equip items that change craft stats and appearance.
 - Boost for short bursts.
 - Upgrade collection, speed, cargo, and automation between runs.
 
@@ -127,8 +131,11 @@ Snappy arcade hover movement with quick acceleration, responsive steering, light
 
 - `WASD` or arrow keys: move and steer.
 - `Shift`: boost.
-- `E`: interact with extraction or cable sockets.
-- `Q`: fire special attack.
+- `E`: interact with nodes, sockets, buildings, crafting stations, menus, and cable placement.
+- `Tab`: cycle nearest hostile target.
+- `Shift+Tab`: cycle target in reverse.
+- `Q`: basic attack.
+- `1` through `5`: special attacks.
 
 ### Mouse
 
@@ -180,11 +187,12 @@ Possible examples:
 Current direction:
 
 - Hover movement with arcade-style forces.
-- Energy orb pickups.
+- Energy and metal resource nodes.
 - Demonic hazard zones.
 - NPC enemy movement and projectile combat.
 - Machine stations as fixed world objects.
-- Cable connections between machine sockets.
+- Manual cable dragging and socket-to-socket connections.
+- Network graph behavior where connected nodes provide resources/power to linked buildings.
 - Produced parts represented as physical world pickups.
 - Later automation may use conveyor-like flows, drones, auto turrets, or station upgrades.
 
@@ -198,11 +206,11 @@ A large dark cyberpunk extraction field with neon machine stations, corrupted ha
 
 ### Level Structure
 
-Large loopable arena with energy fields, refinery/fabricator/crafting stations, extraction pad, corrupted hazard clusters, and enemy patrol pockets.
+Procedurally generated large map with a safe central tutorial/base area, nearby starter energy and metal nodes, and increasingly dangerous outer regions with richer resources and stronger enemies.
 
 ### Scale
 
-Large enough to support a typical 15-minute run, while keeping the first machine network close enough to understand quickly.
+Much larger than the current prototype. The center should remain easy and readable, while outward exploration should gradually increase enemy density, enemy tier, and node value.
 
 ---
 
@@ -274,6 +282,9 @@ Important later for game feel: pickup, deposit, boost, collision, upgrade purcha
 - Cargo count.
 - Hull health.
 - Run parts.
+- Selected target.
+- Ability cooldowns for `Q` and `1` through `5`.
+- Minimap with base, player, connected nodes, resource nodes, enemies, and discovered areas.
 - Raw green fire count.
 - Refined material/credits earned this run.
 - Enemy kills.
@@ -282,9 +293,12 @@ Important later for game feel: pickup, deposit, boost, collision, upgrade purcha
 
 ### Menus
 
-- Simple profile/progression screen during and between runs.
-- Upgrade panel for spending crafted hover parts.
-- Field network panel for cable connection, crafting, and extraction.
+- Main menu / base management screen between gameplay loops.
+- Inventory and equipment screen.
+- Crafting screen.
+- Upgrade/skill/points screen.
+- Field HUD during exploration.
+- Network/building interaction panels.
 
 ### Player Feedback
 
@@ -304,6 +318,9 @@ Current direction:
 - Enemy kill feedback.
 - Cable connection feedback.
 - Physical part production feedback.
+- Target selection feedback.
+- Minimap discovery and ping feedback.
+- Equipment appearance changes on the hovercraft.
 - Refinery state indicators.
 - Upgrade purchase confirmation.
 - End-of-run summary with gains and best-run stats.
@@ -319,11 +336,16 @@ Current direction:
 - Collectible green fire energy orbs.
 - Demonic hazard zones.
 - Enemy NPC patrols.
-- Auto-attack and special attack.
-- One or more refinery/deposit stations.
-- Cable-connected fabricator.
-- Physical produced parts.
-- Crafting station upgrades.
+- Target cycling.
+- Basic attack on `Q`.
+- Special attacks on `1` through `5`.
+- Central tutorial base.
+- Main node, energy node, metal extractor, refinery, and crafting station.
+- Manual cable dragging between sockets.
+- Basic network resource flow.
+- Basic item/resource/equipment model.
+- Minimap.
+- Menu flow for upgrades and item management.
 - End-of-run rewards.
 - Local-only profile persistence using browser storage.
 - Basic upgrades that affect future runs.
@@ -333,7 +355,10 @@ Current direction:
 - More refinery station types.
 - Automation helpers such as conveyors, drones, auto-collectors, auto turrets, or passive processors.
 - Roguelike run modifiers.
-- Multiple arenas.
+- More procedural biomes / sectors.
+- Larger building catalog.
+- Equipment rarity, affixes, and visual variants.
+- Deeper ability system.
 - Deeper upgrade tree and long-term milestones.
 - Gamepad support.
 - Audio pass.
@@ -373,6 +398,10 @@ Initial upgrade categories:
 - Weapon fire rate.
 - Special attack cooldown.
 - Hull durability.
+- Equipment slots and item rarity.
+- Base/network capacity.
+- Cable range and throughput.
+- Node extraction rates.
 
 ---
 
@@ -383,6 +412,9 @@ Initial upgrade categories:
 - Should green fire energy orbs remain simple pickups, or should they become physics objects that can be knocked, pulled, and transported?
 - Should combat become aim-based, remain auto-attack based, or split by weapon type?
 - How deep should manual cable placement become: fixed sockets, free placement, or grid-based factory building?
+- What resources should exist beyond energy and metal?
+- Should crafted equipment be deterministic recipes, loot-randomized, or both?
+- Should the world persist across sessions, or regenerate each run while profile/equipment persists?
 
 ### Out of Scope for Now
 
